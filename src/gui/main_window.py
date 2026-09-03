@@ -1751,11 +1751,16 @@ class MainWindow(QMainWindow):
         self.task_library_list.clear()
         for task_name in sorted(StorageManager.list_tasks()):
             step_count = len(StorageManager.load_sequence(task_name))
+            metadata = StorageManager.load_task_metadata(task_name)
+            description = metadata["description"]
             item = QListWidgetItem(f"{task_name} ({step_count} 步)")
             item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             item.setSizeHint(QSize(100, 36))
             item.setIcon(self._create_task_list_icon())
-            item.setToolTip(f"{task_name}\n步骤数: {step_count}\n拖到组合计划中")
+            tooltip = f"{task_name}\n步骤数: {step_count}"
+            if description:
+                tooltip += f"\n用途: {description}"
+            item.setToolTip(f"{tooltip}\n拖到组合计划中")
             item.setData(Qt.ItemDataRole.UserRole, task_name)
             self.task_library_list.addItem(item)
 
@@ -1909,7 +1914,10 @@ class MainWindow(QMainWindow):
             return
 
         task_name = Path(filename).name
-        StorageManager.save_sequence(sequence, task_name)
+        metadata = self._prompt_task_metadata(task_name)
+        if metadata is None:
+            return
+        StorageManager.save_sequence(sequence, task_name, **metadata)
         self.refresh_task_library()
         self.log_widget.append_log(f"组合任务已保存: {task_name}")
 
@@ -2133,10 +2141,40 @@ class MainWindow(QMainWindow):
         )
         if filename:
             task_name = Path(filename).name
-            StorageManager.save_entries(entries, task_name)
+            metadata = self._prompt_task_metadata(task_name)
+            if metadata is None:
+                return
+            StorageManager.save_entries(entries, task_name, **metadata)
             self._loaded_task_name = task_name
             self.refresh_task_library()
             self.log_widget.append_log(f"任务已保存: {task_name}")
+
+    def _prompt_task_metadata(self, task_name: str) -> dict | None:
+        existing = StorageManager.load_task_metadata(task_name)
+        description, ok = QInputDialog.getMultiLineText(
+            self,
+            "任务用途",
+            "请用普通用户能理解的语言描述这个任务：",
+            existing["description"],
+        )
+        if not ok:
+            return None
+
+        aliases_text, ok = QInputDialog.getText(
+            self,
+            "任务常用说法",
+            "常用说法（可选，用逗号分隔）：",
+            text=", ".join(existing["aliases"]),
+        )
+        if not ok:
+            return None
+
+        aliases = [
+            alias.strip()
+            for alias in aliases_text.replace("，", ",").split(",")
+            if alias.strip()
+        ]
+        return {"description": description.strip(), "aliases": aliases}
 
     def load_task(self):
         filename, _ = QFileDialog.getOpenFileName(
@@ -2246,6 +2284,9 @@ class MainWindow(QMainWindow):
         self.execution_thread.step_completed.connect(self.on_step_completed)
         self.execution_thread.step_failed.connect(self.on_step_failed)
         self.execution_thread.log_message.connect(self.log_widget.append_log)
+        if hasattr(self, "ai_assistant_widget"):
+            self.execution_thread.powder_progress.connect(self.ai_assistant_widget.show_powder_progress)
+            self.execution_thread.powder_result.connect(self.ai_assistant_widget.show_powder_result)
         self.execution_thread.loop_progress.connect(self.on_loop_progress)
         self.execution_thread.finished.connect(self.on_execution_finished)
 

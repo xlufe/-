@@ -98,6 +98,10 @@ class Config:
     WEBCAM_HEIGHT: int = 480
     WEBCAM_FPS: int = 30
     WEBCAM_JPEG_QUALITY: int = 85
+    BALANCE_CAMERA_NAME: str = ""
+    BALANCE_CAMERA_INDEX: int = 0
+    BALANCE_CAMERA_WAIT_TIMEOUT_S: float = 2.0
+    BALANCE_IMAGE_ROTATION: int = 180
     VISION_CAMERA_HOST: str = "localhost"
     VISION_CAMERA_PORT: int = 12345
     YOLO_MODEL_PATH: str = "models/best.pt"
@@ -416,6 +420,16 @@ class Config:
         instance.WEBCAM_HEIGHT = int(os.getenv("WEBCAM_HEIGHT", "480"))
         instance.WEBCAM_FPS = int(os.getenv("WEBCAM_FPS", "30"))
         instance.WEBCAM_JPEG_QUALITY = int(os.getenv("WEBCAM_JPEG_QUALITY", "85"))
+        instance.BALANCE_CAMERA_NAME = os.getenv("BALANCE_CAMERA_NAME", "")
+        instance.BALANCE_CAMERA_INDEX = int(os.getenv("BALANCE_CAMERA_INDEX", "0"))
+        instance.BALANCE_CAMERA_WAIT_TIMEOUT_S = float(os.getenv(
+            "BALANCE_CAMERA_WAIT_TIMEOUT_S",
+            "2.0",
+        ))
+        instance.BALANCE_IMAGE_ROTATION = int(os.getenv(
+            "BALANCE_IMAGE_ROTATION",
+            "180",
+        ))
 
         # RealSense 相机配置
         instance.VISION_CAMERA_HOST = os.getenv("VISION_CAMERA_HOST", "localhost")

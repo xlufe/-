@@ -5,6 +5,13 @@ This package contains model-usage scenarios built on top of provider
 capabilities, such as generic chat tasks, skill planning, and classification.
 """
 from .classifier import INSTRUCTION_CLASSIFIER_PROFILE, InstructionClassifier
+from .bottle_location import (
+    BOTTLE_LOCATION_PROFILE,
+    BottleLocation,
+    BottleLocationResult,
+    BottleLocationTask,
+    BottleSceneState,
+)
 from .planner import ROBOT_PLANNER_PROFILE, SkillPlanner
 from .profiles import (
     GENERAL_CHAT_PROFILE,
@@ -27,11 +34,16 @@ __all__ = [
     "VOICE_FEEDBACK_PROFILE",
     "ROBOT_PLANNER_PROFILE",
     "INSTRUCTION_CLASSIFIER_PROFILE",
+    "BOTTLE_LOCATION_PROFILE",
     "VISION_FUSION_PROFILE",
     "REPEAT_PROFILE",
     "TaskRunner",
     "SkillPlanner",
     "InstructionClassifier",
+    "BottleLocation",
+    "BottleLocationResult",
+    "BottleLocationTask",
+    "BottleSceneState",
     "VisionFusionTask",
     "RepeatTask",
 ]

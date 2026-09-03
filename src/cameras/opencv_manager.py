@@ -1,6 +1,7 @@
 """OpenCV 本地摄像头管理器 — 采集与流式推送。"""
 
 import logging
+import sys
 import threading
 from typing import Optional
 
@@ -42,7 +43,14 @@ class OpenCVCameraManager:
         self._height = height
         self._jpeg_quality = jpeg_quality
         self._encode_fps = max(1, encode_fps or fps)
-        self._backend = backend if backend is not None else getattr(cv2, "CAP_DSHOW", 0)
+        if backend is not None:
+            self._backend = backend
+        elif sys.platform.startswith("win"):
+            self._backend = getattr(cv2, "CAP_DSHOW", cv2.CAP_ANY)
+        elif sys.platform.startswith("linux"):
+            self._backend = getattr(cv2, "CAP_V4L2", cv2.CAP_ANY)
+        else:
+            self._backend = cv2.CAP_ANY
 
         self._captures: list[tuple[int, str, "cv2.VideoCapture"]] = []
         self._failed_cameras: list[dict] = []

@@ -18,6 +18,94 @@ logger = logging.getLogger(__name__)
 CancelCallback = Callable[[], Any]
 
 
+def _format_mg(value: float) -> str:
+    return f"{value:g}"
+
+
+def build_command_execution_summary(
+    skill_info: dict[str, Any],
+    sequence: list[Any],
+    extracted_params: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a user-facing summary from the resolved action sequence."""
+    skill_name = str(skill_info.get("name") or "未知任务")
+    display_name = skill_name
+    for example in skill_info.get("examples", []):
+        text = str(example or "").strip()
+        if text and text != skill_name and not text.startswith(("执行任务 ", "运行任务 ")):
+            display_name = text
+            break
+
+    powder_actions = []
+    for item in sequence:
+        parameters = item.definition.parameters
+        if parameters.get("执行器") != "智能加粉":
+            continue
+        try:
+            target_mg = float(parameters["目标重量mg"])
+            tolerance_mg = float(parameters["容差mg"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        powder_actions.append({
+            "target_mg": target_mg,
+            "tolerance_mg": tolerance_mg,
+            "minimum_mg": target_mg - tolerance_mg,
+            "maximum_mg": target_mg + tolerance_mg,
+            "target_source": "user" if "target_mg" in extracted_params else "default",
+            "tolerance_source": (
+                "user" if "tolerance_mg" in extracted_params else "default"
+            ),
+        })
+
+    return {
+        "task_name": skill_name,
+        "display_name": display_name,
+        "step_count": len(sequence),
+        "powder_dispense": powder_actions,
+    }
+
+
+def format_command_preview_feedback(summary: dict[str, Any]) -> str:
+    lines = [f"已识别任务：{summary.get('display_name') or summary.get('task_name', '未知任务')}"]
+    bottle_state = (summary.get("environment_state") or {}).get("bottle") or {}
+    scene_state = bottle_state.get("scene_state")
+    if scene_state:
+        scene_text = {
+            "ON_BALANCE": "瓶子在天平上",
+            "NOT_ON_BALANCE": "瓶子不在天平上",
+            "UNKNOWN": "无法可靠判断瓶子位置",
+        }.get(scene_state, str(scene_state))
+        lines.append(f"当前瓶子位置：{scene_text}")
+    else:
+        location = bottle_state.get("bottle_location")
+        if location:
+            location_text = {
+                "ON_BALANCE": "瓶子在天平上",
+                "NOT_ON_BALANCE": "瓶子不在天平上",
+                "UNKNOWN": "无法确认瓶子位置",
+            }.get(location, str(location))
+            lines.append(f"当前瓶子位置：{location_text}")
+    planned_tasks = summary.get("planned_tasks") or []
+    if planned_tasks:
+        lines.append(f"计划任务顺序：{' → '.join(planned_tasks)}")
+    powder_actions = summary.get("powder_dispense") or []
+    for powder in powder_actions:
+        target_source = "用户指定" if powder.get("target_source") == "user" else "任务默认值"
+        tolerance_source = (
+            "用户指定" if powder.get("tolerance_source") == "user" else "任务默认值"
+        )
+        lines.extend([
+            f"目标重量：{_format_mg(powder['target_mg'])} mg（{target_source}）",
+            f"加粉容差：±{_format_mg(powder['tolerance_mg'])} mg（{tolerance_source}）",
+            (
+                f"允许范围：{_format_mg(powder['minimum_mg'])}～"
+                f"{_format_mg(powder['maximum_mg'])} mg"
+            ),
+        ])
+    lines.append(f"已生成动作预览，共 {summary.get('step_count', 0)} 步，请确认是否执行。")
+    return "\n".join(lines)
+
+
 class VoiceIntentRouter:
     """Route classified user intent to the corresponding LLM or robot task."""
 
@@ -31,11 +119,13 @@ class VoiceIntentRouter:
         tts_enabled: bool = False,
         auto_execute_command: bool = False,
         history_turns: int = 6,
+        main_agent=None,
     ) -> None:
         self.llm_registry = llm_registry
         self.session = session
         self.skill_engine = skill_engine
         self.camera_provider = camera_provider
+        self.main_agent = main_agent
         self.cancel_callback = cancel_callback
         self.tts_enabled = bool(tts_enabled)
         self.auto_execute_command = bool(auto_execute_command)
@@ -62,7 +152,7 @@ class VoiceIntentRouter:
             return
 
         if intent_type == "command":
-            async for event in self._handle_command(text):
+            async for event in self._handle_command(text, intent):
                 yield event
             return
 
@@ -91,7 +181,11 @@ class VoiceIntentRouter:
         finally:
             self.session.resume()
 
-    async def _handle_command(self, text: str) -> AsyncIterator[VoiceEvent]:
+    async def _handle_command(
+        self,
+        text: str,
+        intent: Optional[dict[str, Any]] = None,
+    ) -> AsyncIterator[VoiceEvent]:
         if self.skill_engine is None:
             async for event in self._stream_feedback("技能系统未初始化，暂时无法执行动作。"):
                 yield event
@@ -103,6 +197,7 @@ class VoiceIntentRouter:
             plan: LLMPlanResult = await self.llm_registry.skill_planner.plan(
                 text,
                 skill_summaries,
+                world_state=(intent or {}).get("environment_state"),
             )
 
             if not plan.is_valid():
@@ -114,44 +209,211 @@ class VoiceIntentRouter:
                     yield event
                 return
 
-            skill_match = SkillMatchResult(
-                skill_id=plan.skill_id,
-                skill_name=plan.skill_name,
-                confidence=plan.confidence,
-                extracted_params=plan.parameters,
-                reasoning=plan.reasoning,
-            )
             skill_info = self.skill_engine.get_skill_info(plan.skill_id)
-            sequence, validation = self.skill_engine.parse_and_expand(skill_match)
-
-            if not validation.is_valid:
+            if skill_info is None:
                 async for event in self._stream_feedback(
-                    validation.message or "动作参数校验未通过，暂时不能执行。",
-                    data={"plan": plan.__dict__, "warnings": validation.warnings},
+                    "LLM选择的任务未注册，已停止生成动作。",
+                    data={"plan": plan.__dict__},
                 ):
                     yield event
                 return
 
-            feedback_text = f"已生成动作预览，共 {len(sequence)} 步，请确认是否执行。"
+            required_context = [
+                str(name).strip()
+                for name in skill_info.get("required_context", [])
+                if str(name).strip()
+            ]
+            environment_state: dict[str, Any] = {}
+            if required_context:
+                if self.main_agent is None:
+                    async for event in self._stream_feedback(
+                        "主Agent未接入环境感知，已停止生成动作。",
+                        data={
+                            "plan": plan.__dict__,
+                            "required_context": required_context,
+                        },
+                    ):
+                        yield event
+                    return
+
+                reuse_execution_state = self.main_agent.can_reuse_context(
+                    required_context
+                )
+                if not reuse_execution_state:
+                    yield VoiceEvent(
+                        type="perception_started",
+                        text="主Agent正在根据任务依赖调用瓶子位置感知子Agent",
+                        data={
+                            "agent": "bottle_perception",
+                            "required_context": required_context,
+                            "selected_skill": skill_info["name"],
+                        },
+                    )
+                try:
+                    command_context = await self.main_agent.prepare_context(
+                        text,
+                        required_context,
+                    )
+                except ValueError as exc:
+                    async for event in self._stream_feedback(
+                        str(exc),
+                        data={
+                            "plan": plan.__dict__,
+                            "required_context": required_context,
+                        },
+                    ):
+                        yield event
+                    return
+
+                bottle_result = command_context.bottle
+                if bottle_result is not None:
+                    observation_text = self.main_agent.format_observation(
+                        bottle_result,
+                        state_source=command_context.bottle_state_source,
+                    )
+                    environment_state = command_context.world_state()
+                    yield VoiceEvent(
+                        type="perception_result",
+                        text=observation_text,
+                        data={
+                            "agent": (
+                                "task_execution_state"
+                                if command_context.bottle_state_source.startswith("execution:")
+                                else "bottle_perception"
+                            ),
+                            "state_source": command_context.bottle_state_source,
+                            "world_state": environment_state,
+                            "required_context": required_context,
+                            "selected_skill": skill_info["name"],
+                        },
+                    )
+                    if not command_context.can_plan:
+                        yield VoiceEvent(
+                            type="done",
+                            text=observation_text,
+                            data={
+                                "suppress_message": True,
+                                "world_state": environment_state,
+                            },
+                        )
+                        return
+
+            if environment_state:
+                try:
+                    state_plan = self.main_agent.compose_task_plan(
+                        skill_info["name"],
+                        plan.parameters,
+                        environment_state,
+                    )
+                except ValueError as exc:
+                    async for event in self._stream_feedback(
+                        str(exc),
+                        data={"plan": plan.__dict__, "environment_state": environment_state},
+                    ):
+                        yield event
+                    return
+                if not state_plan.tasks:
+                    async for event in self._stream_feedback(
+                        state_plan.message,
+                        data={"environment_state": environment_state},
+                    ):
+                        yield event
+                    return
+                task_calls = [
+                    {
+                        "task_name": task.task_name,
+                        "parameters": task.parameters,
+                        "skill_id": self.skill_engine.get_task_skill_id(task.task_name),
+                    }
+                    for task in state_plan.tasks
+                ]
+            else:
+                task_calls = [{
+                    "task_name": skill_info["name"],
+                    "parameters": plan.parameters,
+                    "skill_id": plan.skill_id,
+                }]
+
+            sequence = []
+            planned_task_names = []
+            all_warnings = []
+            validation = None
+            for task_call in task_calls:
+                task_skill_id = task_call["skill_id"]
+                if not task_skill_id:
+                    async for event in self._stream_feedback(
+                        f"任务 {task_call['task_name']} 未注册，已停止生成动作。",
+                        data={"plan": plan.__dict__},
+                    ):
+                        yield event
+                    return
+                task_skill_info = self.skill_engine.get_skill_info(task_skill_id)
+                task_match = SkillMatchResult(
+                    skill_id=task_skill_id,
+                    skill_name=(task_skill_info or {}).get("name") or task_call["task_name"],
+                    confidence=plan.confidence,
+                    extracted_params=task_call["parameters"],
+                    reasoning=plan.reasoning,
+                )
+                task_sequence, validation = self.skill_engine.parse_and_expand(task_match)
+                if not validation.is_valid:
+                    async for event in self._stream_feedback(
+                        validation.message or "动作参数校验未通过，暂时不能执行。",
+                        data={"plan": plan.__dict__, "warnings": validation.warnings},
+                    ):
+                        yield event
+                    return
+                sequence.extend(task_sequence)
+                all_warnings.extend(validation.warnings)
+                planned_task_names.append(task_call["task_name"])
+
+            bottle_state = environment_state.get("bottle") or {}
+            scene_state = bottle_state.get("scene_state") or bottle_state.get("bottle_location")
+            powder_tasks = {"add_powder_A.task", "add_powder_B.task"}
+            if (
+                scene_state == "NOT_ON_BALANCE"
+                and powder_tasks.intersection(planned_task_names)
+                and planned_task_names[0] != "left1.task"
+            ):
+                async for event in self._stream_feedback(
+                    "安全校验未通过：瓶子不在天平上时，加粉前必须先执行 left1.task。",
+                    data={"plan": plan.__dict__, "environment_state": environment_state},
+                ):
+                    yield event
+                return
+
+            execution_summary = build_command_execution_summary(
+                skill_info or {},
+                sequence,
+                plan.parameters,
+            )
+            execution_summary["planned_tasks"] = planned_task_names
+            if environment_state:
+                execution_summary["environment_state"] = environment_state
+            preview_skill_info = dict(skill_info or {})
+            preview_skill_info["planned_tasks"] = planned_task_names
+            feedback_text = format_command_preview_feedback(execution_summary)
             yield VoiceEvent(
                 type="command_preview",
                 text=feedback_text,
                 data={
                     "plan": plan.__dict__,
-                    "skill_info": skill_info or {},
+                    "skill_info": preview_skill_info,
                     "sequence": [item.to_dict() for item in sequence],
                     "validation": {
                         "is_valid": validation.is_valid,
                         "message": validation.message,
-                        "warnings": validation.warnings,
+                        "warnings": all_warnings,
                     },
+                    "execution_summary": execution_summary,
                     "auto_execute": self.auto_execute_command,
-                    "suppress_message": True,
+                    "suppress_message": False,
                 },
             )
             async for event in self._stream_feedback(
                 feedback_text,
                 humanize=True,
+                data={"suppress_message": True},
             ):
                 yield event
 

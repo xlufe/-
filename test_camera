@@ -1,0 +1,4 @@
+检查占用者：
+sudo fuser -v /dev/video0 /dev/video1
+测试相机是否能用：
+python scripts/test_bottle_perception_agent.py   --camera monitor1   --camera-only   --save-dir data/perception_debug/camera_only

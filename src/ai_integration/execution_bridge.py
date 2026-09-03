@@ -25,6 +25,8 @@ class ExecutionBridge(QObject):
     step_failed = pyqtSignal(int, SequenceItem, str)    # 步骤失败
     execution_completed = pyqtSignal(bool)              # 执行完成
     log_message = pyqtSignal(str)                        # 日志消息
+    powder_progress = pyqtSignal(dict)                   # 天平逐轮读数
+    powder_result = pyqtSignal(dict)                     # 智能加粉最终结果
 
     def __init__(self):
         """初始化执行桥接器"""
@@ -153,6 +155,8 @@ class ExecutionBridge(QObject):
             self._execution_thread.step_completed.connect(self._on_step_completed)
             self._execution_thread.step_failed.connect(self._on_step_failed)
             self._execution_thread.log_message.connect(self._on_log_message)
+            self._execution_thread.powder_progress.connect(self._on_powder_progress)
+            self._execution_thread.powder_result.connect(self._on_powder_result)
             self._execution_thread.finished.connect(self._on_execution_finished)
 
             # 开始执行
@@ -229,3 +233,11 @@ class ExecutionBridge(QObject):
     def _on_log_message(self, message: str) -> None:
         """日志消息回调"""
         self.log_message.emit(message)
+
+    def _on_powder_progress(self, data: dict) -> None:
+        """Forward one structured balance reading to the AI layer."""
+        self.powder_progress.emit(dict(data))
+
+    def _on_powder_result(self, data: dict) -> None:
+        """Forward the final structured powder result to the AI layer."""
+        self.powder_result.emit(dict(data))

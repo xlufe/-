@@ -46,6 +46,24 @@ class ActionPreviewDialog(QDialog):
         desc_label.setWordWrap(True)
         desc_label.setStyleSheet("color: #64748b; font-size: 12px; border: none; background: transparent;")
         header_layout.addWidget(desc_label)
+        execution_summary = self._skill_info.get("execution_summary") or {}
+        for powder in execution_summary.get("powder_dispense", []):
+            target_mg = float(powder.get("target_mg", 0))
+            tolerance_mg = float(powder.get("tolerance_mg", 0))
+            minimum_mg = float(powder.get("minimum_mg", target_mg - tolerance_mg))
+            maximum_mg = float(powder.get("maximum_mg", target_mg + tolerance_mg))
+            target_source = "用户指定" if powder.get("target_source") == "user" else "任务默认值"
+            tolerance_source = "用户指定" if powder.get("tolerance_source") == "user" else "任务默认值"
+            parameter_label = QLabel(
+                f"目标重量：{target_mg:g} mg（{target_source}）\n"
+                f"加粉容差：±{tolerance_mg:g} mg（{tolerance_source}）\n"
+                f"允许范围：{minimum_mg:g}～{maximum_mg:g} mg"
+            )
+            parameter_label.setStyleSheet(
+                "color: #0f766e; font-size: 13px; font-weight: 600; "
+                "border: none; background: transparent;"
+            )
+            header_layout.addWidget(parameter_label)
         layout.addWidget(header)
 
         # Steps

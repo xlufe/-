@@ -37,6 +37,8 @@ VoiceEventType = Literal[
     "command_started",
     "command_finished",
     "vision_started",
+    "perception_started",
+    "perception_result",
     "error",
     "done",
 ]

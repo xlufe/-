@@ -1092,7 +1092,7 @@ class RobotWebSocketServer:
     async def _handle_save_task(self, websocket, data: dict) -> None:
         """
         保存当前序列为任务文件
-        请求: {"action": "save_task", "name": "xxx.task"}
+        请求: {"action": "save_task", "name": "xxx.task", "description": "任务用途", "aliases": []}
         """
         task_name = data.get("name", "").strip()
         if not task_name:
@@ -1107,11 +1107,31 @@ class RobotWebSocketServer:
             ))
             return
 
-        StorageManager.save_entries(self._current_sequence, task_name)
+        description = data.get("description")
+        aliases = data.get("aliases")
+        if description is not None and not isinstance(description, str):
+            await websocket.send(self._json_msg(
+                {"event": "error", "message": "description 必须是字符串"}
+            ))
+            return
+        if aliases is not None and not isinstance(aliases, list):
+            await websocket.send(self._json_msg(
+                {"event": "error", "message": "aliases 必须是字符串数组"}
+            ))
+            return
+
+        StorageManager.save_entries(
+            self._current_sequence,
+            task_name,
+            description=description,
+            aliases=aliases,
+        )
+        metadata = StorageManager.load_task_metadata(task_name)
         await websocket.send(self._json_msg({
             "event": "task_saved",
             "name": task_name,
             "steps": len(self._current_sequence),
+            **metadata,
         }))
         logger.info("任务已保存: %s", task_name)
 
@@ -1147,6 +1167,7 @@ class RobotWebSocketServer:
         await websocket.send(self._json_msg({
             "event": "task_loaded",
             "name": task_name,
+            **StorageManager.load_task_metadata(task_name),
             "sequence": [entry.to_dict() for entry in self._current_sequence],
         }))
         logger.info("任务已加载: %s", task_name)
@@ -1212,6 +1233,7 @@ class RobotWebSocketServer:
         await websocket.send(self._json_msg({
             "event": "task_detail",
             "name": Path(task_name).with_suffix(".task").name,
+            **StorageManager.load_task_metadata(task_name),
             "sequence": [entry.to_dict() for entry in entries],
         }))
 
@@ -1632,6 +1654,35 @@ class RobotWebSocketServer:
                 await self._broadcast({"event": "ai_status_changed", "status": "观察中..."})
             else:
                 await self._broadcast({"event": "ai_status_changed", "status": "回复中..."})
+            return
+
+        if event_type == "perception_started":
+            await self._broadcast({
+                "event": "ai_status_changed",
+                "status": "正在观察瓶子位置...",
+            })
+            return
+
+        if event_type == "perception_result":
+            world_state = data.get("world_state") or {}
+            bottle = world_state.get("bottle") or {}
+            await self._broadcast({
+                "event": "ai_environment_observed",
+                "message": text,
+                "world_state": world_state,
+            })
+            scene_state = bottle.get("scene_state")
+            if scene_state == "UNKNOWN" or (
+                scene_state is None and bottle.get("bottle_location") == "UNKNOWN"
+            ):
+                status = "无法确认瓶子位置"
+            elif scene_state == "EMPTY":
+                status = "天平和Home都没有瓶子"
+            elif scene_state is None and bottle.get("bottle_location") == "EMPTY":
+                status = "天平和Home都没有瓶子"
+            else:
+                status = "环境感知完成，继续规划..."
+            await self._broadcast({"event": "ai_status_changed", "status": status})
             return
 
         if event_type == "command_preview":

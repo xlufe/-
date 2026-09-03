@@ -28,6 +28,11 @@ class SkillParameter:
     description: str       # 参数描述
     default: Any           # 默认值
     required: bool = True  # 是否必填
+    unit: str = ""         # 参数单位
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    target_executor: str = ""  # 仅允许覆盖匹配执行器的参数
+    target_field: str = ""     # 动作 parameters 中被覆盖的字段
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -37,6 +42,11 @@ class SkillParameter:
             "description": self.description,
             "default": self.default,
             "required": self.required,
+            "unit": self.unit,
+            "minimum": self.minimum,
+            "maximum": self.maximum,
+            "target_executor": self.target_executor,
+            "target_field": self.target_field,
         }
 
     @classmethod
@@ -48,6 +58,11 @@ class SkillParameter:
             description=data.get("description", ""),
             default=data.get("default"),
             required=data.get("required", True),
+            unit=str(data.get("unit") or ""),
+            minimum=data.get("minimum"),
+            maximum=data.get("maximum"),
+            target_executor=str(data.get("target_executor") or ""),
+            target_field=str(data.get("target_field") or ""),
         )
 
 
@@ -100,7 +115,8 @@ class Skill:
     parameters: List[SkillParameter] = field(default_factory=list)
     steps: List[SkillStep] = field(default_factory=list)
     examples: List[str] = field(default_factory=list)    # 示例说法
-    tags: List[str] = field(default_factory=list)       # 标签（用于匹配）
+    tags: List[str] = field(default_factory=list)  # 标签（用于匹配）
+    required_context: List[str] = field(default_factory=list)  # 规划前所需环境上下文
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -113,6 +129,7 @@ class Skill:
             "steps": [s.to_dict() for s in self.steps],
             "examples": self.examples,
             "tags": self.tags,
+            "required_context": self.required_context,
         }
 
     @classmethod
@@ -138,13 +155,28 @@ class Skill:
             steps=[SkillStep.from_dict(s) for s in data.get("steps", [])],
             examples=data.get("examples", []),
             tags=data.get("tags", []),
+            required_context=data.get("required_context", []),
         )
 
     def get_summary(self) -> Dict[str, Any]:
         """获取技能的摘要信息（用于 LLM Prompt）"""
         param_info = []
         for p in self.parameters:
-            param_info.append(f"- {p.param_label}({p.name}): {p.description}")
+            details = [p.description]
+            if p.unit:
+                details.append(f"单位={p.unit}")
+            if p.default is not None:
+                details.append(f"任务默认值={p.default}{p.unit}")
+            if p.minimum is not None or p.maximum is not None:
+                lower = "不限" if p.minimum is None else str(p.minimum)
+                upper = "不限" if p.maximum is None else str(p.maximum)
+                details.append(f"允许范围={lower}~{upper}{p.unit}")
+            if not p.required:
+                details.append("可选；用户未明确指定时不要返回此参数")
+            param_info.append(
+                f"- {p.param_label}({p.name}, {p.type}): "
+                + "；".join(detail for detail in details if detail)
+            )
 
         step_descriptions = [s.description or s.action_name for s in self.steps]
 
@@ -158,6 +190,7 @@ class Skill:
             "step_descriptions": step_descriptions,
             "examples": self.examples[:3],  # 只取前3个示例
             "tags": self.tags,
+            "required_context": self.required_context,
         }
 
     def estimate_total_time(self) -> float:

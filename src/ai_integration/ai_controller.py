@@ -31,6 +31,7 @@ class AIController(QObject):
     status_changed = pyqtSignal(str)
     execution_started = pyqtSignal()
     sequence_execution_started = pyqtSignal(list)
+    powder_progress = pyqtSignal(dict)
     execution_finished = pyqtSignal(bool, str)
     error_occurred = pyqtSignal(str)
 
@@ -42,6 +43,13 @@ class AIController(QObject):
         self._skill_engine: Optional[SkillEngine] = None
         self._execution_bridge = execution_bridge
         self._status_client = None
+        self._powder_results: list[dict[str, Any]] = []
+        if self._execution_bridge is not None:
+            self._execution_bridge.powder_progress.connect(self.powder_progress.emit)
+            self._execution_bridge.powder_result.connect(self._on_bridge_powder_result)
+            self._execution_bridge.execution_completed.connect(
+                self._on_bridge_execution_completed
+            )
 
         self._current_sequence: List[SequenceItem] = []
         self._current_skill_info: Dict[str, Any] = {}
@@ -86,6 +94,7 @@ class AIController(QObject):
             self.error_occurred.emit("执行器未初始化")
             return
 
+        self._powder_results = []
         self.status_changed.emit("执行中...")
         self.execution_started.emit()
         self.sequence_execution_started.emit(self._current_sequence)
@@ -110,22 +119,47 @@ class AIController(QObject):
             return
 
         try:
-            success = self._execution_bridge.execute_sequence_items(
+            started = self._execution_bridge.execute_sequence_items(
                 self._current_sequence,
                 simulation=self._simulation_mode,
             )
 
-            if success:
-                self.execution_finished.emit(True, "执行成功")
-                self.status_changed.emit("执行完成")
-            else:
-                self.execution_finished.emit(False, "执行失败")
+            # Real execution is asynchronous. Record success only after the
+            # ExecutionThread reports its final result.
+            if not started:
+                self.execution_finished.emit(False, "执行启动失败")
                 self.status_changed.emit("执行失败")
         except Exception as exc:
             logger.error("执行动作序列时发生错误: %s", exc, exc_info=True)
             self.error_occurred.emit(f"执行失败: {exc}")
             self.execution_finished.emit(False, str(exc))
             self.status_changed.emit("错误")
+
+    def _on_bridge_powder_result(self, data: dict) -> None:
+        """Keep completed powder results until the whole sequence finishes."""
+        self._powder_results.append(dict(data))
+
+    def _format_execution_result(self, success: bool) -> str:
+        """Prefer measured powder results over a generic success message."""
+        if not self._powder_results:
+            return "执行成功" if success else "执行失败或已停止"
+
+        from ..agents.powder_dispense_agent import format_powder_result
+
+        summaries = [format_powder_result(result) for result in self._powder_results]
+        summary = summaries[0] if len(summaries) == 1 else "\n".join(summaries)
+        if success or any(not bool(result.get("success")) for result in self._powder_results):
+            return summary
+        return f"执行失败或已停止；已完成的加粉结果：{summary}"
+
+    def _on_bridge_execution_completed(self, success: bool) -> None:
+        # Forward the final execution result from ExecutionBridge to the GUI.
+        message = self._format_execution_result(success)
+        self.execution_finished.emit(success, message)
+        if success:
+            self.status_changed.emit("执行完成")
+        else:
+            self.status_changed.emit("执行失败")
 
     def cancel_current_task(self) -> None:
         """Cancel current execution and clear the stored preview."""

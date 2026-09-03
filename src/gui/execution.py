@@ -19,6 +19,8 @@ class ExecutionThread(QThread):
     step_completed = pyqtSignal(int, SequenceItem)
     step_failed = pyqtSignal(int, SequenceItem, str)
     loop_progress = pyqtSignal(str, int, int)  # (loop_uuid, current_iteration, total_iterations)
+    powder_progress = pyqtSignal(dict)
+    powder_result = pyqtSignal(dict)
     log_message = pyqtSignal(str)
 
     def __init__(
@@ -522,24 +524,30 @@ class ExecutionThread(QThread):
             f"智能加粉动作: 目标={config.target_mg:.1f}mg, "
             f"容差={config.tolerance_mg:.1f}mg, 最大轮次={config.max_rounds}"
         )
+        context = {
+            "task_name": self._current_task_name,
+            "action_name": self._current_action_name,
+        }
         agent = PowderDispenseAgent(
             TappingController.from_config,
             read_balance,
             log=lambda msg: self.log_message.emit(msg),
+            progress=lambda data: self.powder_progress.emit(dict(data)),
             should_stop=lambda: self._stop_requested,
         )
         try:
-            result = agent.run(
-                config,
-                context={
-                    "task_name": self._current_task_name,
-                    "action_name": self._current_action_name,
-                },
-            )
+            result = agent.run(config, context=context)
         except Exception as e:
             self.log_message.emit(f"智能加粉执行失败: {e}")
             return False
 
+        result_data = result.to_dict()
+        result_data.update({
+            "task_name": context["task_name"],
+            "action_name": context["action_name"],
+            "max_rounds": config.max_rounds,
+        })
+        self.powder_result.emit(result_data)
         self.log_message.emit(
             f"智能加粉结束: {result.message}, "
             f"已加={result.added_mg:.1f}mg/{result.target_mg:.1f}mg, "

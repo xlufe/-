@@ -7,6 +7,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any, Callable, Optional
 
+from ...agents import BottlePerceptionAgent, MainRobotAgent
 from .router import VoiceIntentRouter
 from .session import VoiceSession
 from .types import VoiceEvent, VoiceSessionState
@@ -30,12 +31,19 @@ class VoiceInteractionController:
         auto_execute_command: bool = False,
         history_turns: int = 6,
         wake_feedback: Optional[WakeFeedback] = None,
+        main_agent: Optional[MainRobotAgent] = None,
     ) -> None:
         self.llm_registry = llm_registry
         self.skill_engine = skill_engine
         self.camera_provider = camera_provider
         self.session = session or VoiceSession(timeout_s=timeout_s)
         self.wake_feedback = wake_feedback or WakeFeedback()
+        self.main_agent = main_agent or MainRobotAgent(
+            BottlePerceptionAgent(
+                vision_task=llm_registry.bottle_location,
+                camera_provider=camera_provider,
+            )
+        )
         self.router = VoiceIntentRouter(
             llm_registry=llm_registry,
             session=self.session,
@@ -45,6 +53,7 @@ class VoiceInteractionController:
             tts_enabled=tts_enabled,
             auto_execute_command=auto_execute_command,
             history_turns=history_turns,
+            main_agent=self.main_agent,
         )
 
     def wake(self) -> VoiceEvent:
@@ -106,7 +115,33 @@ class VoiceInteractionController:
                 "session_action": "none",
                 "Instruction": text,
                 "is_Instruction": False,
+                "classification_source": "error",
+                "classification_failed": True,
+                "classification_error": str(exc),
             }
+
+        if intent.get("classification_failed"):
+            technical_detail = str(
+                intent.get("classification_error") or "unknown classifier error"
+            )
+            logger.warning(
+                "意图识别失败，停止处理本次输入: source=%s error=%s",
+                intent.get("classification_source"),
+                technical_detail,
+            )
+            yield VoiceEvent(
+                type="error",
+                text=(
+                    "意图识别模型请求失败，本次输入未继续处理。"
+                    "请检查LLM连接后重试。"
+                ),
+                data={
+                    "stage": "instruction_classifier",
+                    "classification_source": intent.get("classification_source"),
+                    "technical_detail": technical_detail,
+                },
+            )
+            return
 
         yield VoiceEvent(type="intent", intent=intent, data={"input": text})
 

@@ -30,6 +30,18 @@ class PowderDispenseResult:
     rounds: int
     message: str
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "success": self.success,
+            "initial_g": self.initial_g,
+            "final_g": self.final_g,
+            "target_mg": self.target_mg,
+            "added_mg": self.added_mg,
+            "rounds": self.rounds,
+            "message": self.message,
+        }
+
+
 
 @dataclass
 class PowderDispenseConfig:
@@ -57,11 +69,13 @@ class PowderDispenseAgent:
         read_balance: Callable[[], float],
         *,
         log: Callable[[str], None] | None = None,
+        progress: Callable[[dict[str, Any]], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ) -> None:
         self._controller_factory = controller_factory
         self._read_balance = read_balance
         self._log = log or (lambda _msg: None)
+        self._progress = progress or (lambda _data: None)
         self._should_stop = should_stop or (lambda: False)
 
     def run(self, config: PowderDispenseConfig, context: dict[str, Any] | None = None) -> PowderDispenseResult:
@@ -92,6 +106,19 @@ class PowderDispenseAgent:
                 f"智能加粉开始: 初始={initial_g:.4f}g, "
                 f"目标增加={config.target_mg:.1f}mg, 目标终点={target_final_g:.4f}g"
             )
+            self._progress({
+                "phase": "initial",
+                "task_name": context.get("task_name") or "manual_sequence",
+                "action_name": context.get("action_name") or "智能加粉",
+                "round": 0,
+                "max_rounds": config.max_rounds,
+                "initial_g": initial_g,
+                "balance_g": initial_g,
+                "target_mg": config.target_mg,
+                "added_mg": 0.0,
+                "remaining_mg": config.target_mg,
+                "round_delta_mg": 0.0,
+            })
             ctrl.lift_to_dispense(config.lift_dispense_position)
 
             for rounds in range(1, config.max_rounds + 1):
@@ -120,6 +147,8 @@ class PowderDispenseAgent:
                 previous_g = current_g
                 current_g = self._read_balance_retry(config)
                 delta_mg = (current_g - previous_g) * 1000.0
+                total_added_mg = (current_g - initial_g) * 1000.0
+                remaining_after_mg = config.target_mg - total_added_mg
                 round_records.append(
                     {
                         "round": rounds,
@@ -132,6 +161,25 @@ class PowderDispenseAgent:
                         "settle_seconds": config.settle_seconds,
                     }
                 )
+                self._log(
+                    f"第{rounds}轮读数: 天平={current_g:.4f}g, "
+                    f"本轮={delta_mg:.1f}mg, 累计={total_added_mg:.1f}mg, "
+                    f"剩余={remaining_after_mg:.1f}mg"
+                )
+                self._progress({
+                    "phase": "round_completed",
+                    "task_name": context.get("task_name") or "manual_sequence",
+                    "action_name": context.get("action_name") or "智能加粉",
+                    "round": rounds,
+                    "max_rounds": config.max_rounds,
+                    "initial_g": initial_g,
+                    "balance_g": current_g,
+                    "target_mg": config.target_mg,
+                    "added_mg": total_added_mg,
+                    "remaining_mg": remaining_after_mg,
+                    "round_delta_mg": delta_mg,
+                    "rotation_steps": step,
+                })
                 if delta_mg < -config.max_drop_mg:
                     result = self._result(False, initial_g, current_g, config, rounds, "读数异常下降")
                     return result
@@ -236,6 +284,45 @@ class PowderDispenseAgent:
             rounds=rounds,
             message=message,
         )
+
+def format_powder_progress(progress: dict[str, Any]) -> str:
+    """Format one balance reading for user-facing execution feedback."""
+    phase = str(progress.get("phase") or "")
+    balance_g = float(progress.get("balance_g") or 0.0)
+    target_mg = float(progress.get("target_mg") or 0.0)
+    max_rounds = int(progress.get("max_rounds") or 0)
+    if phase == "initial":
+        return (
+            f"智能加粉开始：天平初始读数 {balance_g:.4f} g，"
+            f"目标增加 {target_mg:.1f} mg，最多 {max_rounds} 轮。"
+        )
+
+    round_number = int(progress.get("round") or 0)
+    round_delta_mg = float(progress.get("round_delta_mg") or 0.0)
+    added_mg = float(progress.get("added_mg") or 0.0)
+    remaining_mg = float(progress.get("remaining_mg") or 0.0)
+    return (
+        f"加粉第 {round_number}/{max_rounds} 轮：天平读数 {balance_g:.4f} g，"
+        f"本轮增加 {round_delta_mg:.1f} mg，累计增加 {added_mg:.1f} mg，"
+        f"剩余 {remaining_mg:.1f} mg。"
+    )
+
+
+def format_powder_result(result: dict[str, Any]) -> str:
+    """Format the final closed-loop result for the AI assistant."""
+    success = bool(result.get("success"))
+    prefix = "加粉完成" if success else "加粉失败"
+    message = str(result.get("message") or "未知结果")
+    initial_g = float(result.get("initial_g") or 0.0)
+    final_g = float(result.get("final_g") or 0.0)
+    added_mg = float(result.get("added_mg") or 0.0)
+    target_mg = float(result.get("target_mg") or 0.0)
+    rounds = int(result.get("rounds") or 0)
+    return (
+        f"{prefix}（{message}）：天平初始值 {initial_g:.4f} g，"
+        f"最终值 {final_g:.4f} g，实际加入 {added_mg:.1f}/{target_mg:.1f} mg，"
+        f"共执行 {rounds} 轮。"
+    )
 
 
 def config_from_params(params: dict, tapping_config: dict | None = None) -> PowderDispenseConfig:

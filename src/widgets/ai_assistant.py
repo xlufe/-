@@ -171,6 +171,7 @@ class AIAssistantWidget(QWidget):
             cancel_callback=self._ai_controller.cancel_current_task,
             tts_enabled=voice_config["tts_enabled"],
             auto_execute_command=voice_config["auto_execute_command"],
+            main_agent=self._voice_controller.main_agent,
         )
         self._voice_input_enabled = bool(voice_config.get("speech_input_enabled"))
         self._voice_thread = None
@@ -428,6 +429,7 @@ class AIAssistantWidget(QWidget):
         self._ai_controller.error_occurred.connect(self._on_error_occurred)
         self._ai_controller.execution_started.connect(self._on_execution_started)
         self._ai_controller.sequence_execution_started.connect(self._on_sequence_execution_started)
+        self._ai_controller.powder_progress.connect(self.show_powder_progress)
         self._ai_controller.execution_finished.connect(self._on_execution_finished)
 
         # 执行桥接器信号
@@ -801,16 +803,42 @@ class AIAssistantWidget(QWidget):
                 self.voice_intent_label.setText(f"意图: {intent_name} / {action}")
             self._add_system_message(f"意图: {intent_name}（session: {action}）")
         elif event_type == "text_delta":
-            self._append_bot_delta(event.get("text_delta", ""))
+            if not (event.get("data") or {}).get("suppress_message"):
+                self._append_bot_delta(event.get("text_delta", ""))
         elif event_type == "audio_delta":
             self._enqueue_voice_audio(event.get("audio_data", ""))
+        elif event_type == "perception_started":
+            self._add_system_message(event.get("text") or "正在调用环境感知子Agent")
+            self.status_label.setText("状态: 正在观察瓶子位置...")
+        elif event_type == "perception_result":
+            self._add_bot_message(event.get("text") or "已完成瓶子位置观察")
+            bottle = ((event.get("data") or {}).get("world_state") or {}).get("bottle") or {}
+            scene_state = bottle.get("scene_state")
+            if scene_state == "UNKNOWN" or (
+                scene_state is None and bottle.get("bottle_location") == "UNKNOWN"
+            ):
+                self.status_label.setText("状态: 无法确认瓶子位置")
+            elif scene_state == "ON_BALANCE" or (
+                scene_state is None and bottle.get("bottle_location") == "ON_BALANCE"
+            ):
+                self.status_label.setText("状态: 瓶子在天平上，继续规划...")
+            elif scene_state == "NOT_ON_BALANCE" or (
+                scene_state is None and bottle.get("bottle_location") == "NOT_ON_BALANCE"
+            ):
+                self.status_label.setText("状态: 瓶子不在天平上，继续规划...")
+            else:
+                self.status_label.setText("状态: 环境感知完成，继续规划...")
         elif event_type == "vision_started":
             self._add_system_message(event.get("text") or "开始视觉观察")
         elif event_type == "command_preview":
             self._finish_bot_delta()
             data = event.get("data") or {}
             self._current_preview_items = data.get("sequence", [])
-            self._current_skill_info = data.get("skill_info", {})
+            self._current_skill_info = dict(data.get("skill_info", {}))
+            self._current_skill_info["execution_summary"] = data.get(
+                "execution_summary",
+                {},
+            )
             if self._current_preview_items:
                 self._ai_controller.set_current_preview_from_dicts(
                     self._current_preview_items,
@@ -823,7 +851,8 @@ class AIAssistantWidget(QWidget):
             self.cancel_button.setEnabled(True)
         elif event_type == "done":
             text = event.get("text", "")
-            if text and not self._voice_streaming_reply:
+            suppress_message = bool((event.get("data") or {}).get("suppress_message"))
+            if text and not self._voice_streaming_reply and not suppress_message:
                 self._add_bot_message(text)
             if self._voice_audio_chunk_count == 0:
                 self._enqueue_voice_audio(event.get("audio_data", ""))
@@ -981,6 +1010,23 @@ class AIAssistantWidget(QWidget):
         """执行完成"""
         result = "成功" if success else "失败"
         self._add_bot_message(f"执行{result}: {message}")
+
+        if success and not self._ai_controller.is_simulation_mode():
+            execution_summary = self._current_skill_info.get("execution_summary") or {}
+            planned_tasks = (
+                execution_summary.get("planned_tasks")
+                or self._current_skill_info.get("planned_tasks")
+                or []
+            )
+            main_agent = self._voice_controller.main_agent
+            bottle_result = main_agent.record_successful_tasks(planned_tasks)
+            if bottle_result is not None:
+                state_text = main_agent.format_observation(
+                    bottle_result,
+                    state_source=main_agent.latest_bottle_state_source,
+                )
+                self._add_system_message(f"环境状态已更新：{state_text}")
+
         self._reset_ui()
 
     @pyqtSlot(str)
@@ -992,6 +1038,20 @@ class AIAssistantWidget(QWidget):
         self.chat_history.setTextColor(QColor("#888"))
         cursor.insertText(f"  {message}\n")
         self.chat_history.setTextColor(QColor("#333"))
+
+    @pyqtSlot(dict)
+    def show_powder_progress(self, data: dict):
+        """Show every measured balance value as an assistant message."""
+        from ..agents.powder_dispense_agent import format_powder_progress
+
+        self._add_bot_message(format_powder_progress(data))
+
+    @pyqtSlot(dict)
+    def show_powder_result(self, data: dict):
+        """Show a final powder result for executions started outside AI preview."""
+        from ..agents.powder_dispense_agent import format_powder_result
+
+        self._add_bot_message(format_powder_result(data))
 
     def _reset_ui(self):
         """重置UI状态"""

@@ -31,11 +31,13 @@ class OpenAICompatibleClient(LLMClient):
         model: str = "",
         base_url: str = "",
         default_model: str = "gpt-4o",
+        vision_capable: bool = False,
     ) -> None:
         self._provider_name = provider_name
         self._api_key = api_key or ""
         self._model = model or default_model
         self._base_url = base_url or ""
+        self._vision_capable = bool(vision_capable)
         self._async_client = None
         self._available = False
 
@@ -73,11 +75,14 @@ class OpenAICompatibleClient(LLMClient):
         return self._provider_name
 
     def capabilities(self) -> set[LLMCapability]:
-        return {
+        capabilities = {
             LLMCapability.CHAT,
             LLMCapability.STREAM_CHAT,
             LLMCapability.PLANNING,
         }
+        if self._vision_capable:
+            capabilities.add(LLMCapability.VISION_CHAT)
+        return capabilities
 
     async def chat(
         self,

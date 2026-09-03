@@ -33,6 +33,12 @@ INSTRUCTION_CLASSIFIER_PROFILE = TaskProfile(
 - command：要求机器人执行动作、控制设备、移动、停止、转向、播放内容、切换状态、调整参数等。
 - vision_question：询问机器人看到什么，或询问环境中的人、物体、障碍物、位置、数量、颜色等视觉信息。
 - session_control：用户在控制当前对话 session，例如结束对话、取消任务、暂停响应、让机器人退下等。
+短动作指令判断规则：
+1. “加A”“加B”“加A粉”“加B粉”都属于 command。
+2. ASR 拼音结果“jia A”“jia B”“jia A fen”“jia B fen”也都属于 command。
+3. “把瓶子放到天平”“ba pingzi fangzai tianping”等拿取或放回瓶子的表达属于 command。
+4. 不要因为指令很短就将其判断为 chat。
+
 
 is_addressed_to_robot 判断规则：
 1. GUI 文本框输入和唤醒后的语音输入，默认 is_addressed_to_robot 为 true。
@@ -89,13 +95,17 @@ class InstructionClassifier:
         **chat_options: Any,
     ) -> Dict[str, Any]:
         if not enabled:
-            return _fallback_result(user_input)
+            return _fallback_result(user_input, source="disabled")
 
         active_profile = profile or self._profile
         llm = self._resolve_llm(active_profile, provider)
         if not llm.is_available():
             logger.info("指令分类 LLM 不可用，跳过分类")
-            return _fallback_result(user_input)
+            return _fallback_result(
+                user_input,
+                source="unavailable",
+                error=f"{llm.get_provider_name()} LLM不可用",
+            )
 
         try:
             result = await llm.chat(
@@ -111,8 +121,17 @@ class InstructionClassifier:
             data = json.loads(_strip_json_text(result.text))
             return _normalize_result(user_input, data)
         except Exception as exc:
-            logger.warning("指令分类失败 (%s)，按非指令处理", exc)
-            return _fallback_result(user_input)
+            logger.warning(
+                "指令分类失败: provider=%s model=%s error=%s",
+                llm.get_provider_name(),
+                llm.get_model_name(),
+                exc,
+            )
+            return _fallback_result(
+                user_input,
+                source="error",
+                error=str(exc),
+            )
 
     def _resolve_llm(
         self,
@@ -151,10 +170,18 @@ def _normalize_result(user_input: str, data: Dict[str, Any]) -> Dict[str, Any]:
         # Compatibility for older planning trigger code.
         "Instruction": user_input,
         "is_Instruction": is_instruction,
+        "classification_source": "llm",
+        "classification_failed": False,
+        "classification_error": None,
     }
 
 
-def _fallback_result(user_input: str) -> Dict[str, Any]:
+def _fallback_result(
+    user_input: str,
+    *,
+    source: str,
+    error: str | None = None,
+) -> Dict[str, Any]:
     return {
         "intent": "chat",
         "is_addressed_to_robot": True,
@@ -162,6 +189,9 @@ def _fallback_result(user_input: str) -> Dict[str, Any]:
         "session_action": "none",
         "Instruction": user_input,
         "is_Instruction": False,
+        "classification_source": source,
+        "classification_failed": source in {"unavailable", "error"},
+        "classification_error": error,
     }
 
 

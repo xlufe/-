@@ -24,6 +24,7 @@ from .tasks import (
     ROBOT_PLANNER_PROFILE,
     VISION_FUSION_PROFILE,
     VOICE_FEEDBACK_PROFILE,
+    BottleLocationTask,
     InstructionClassifier,
     RepeatTask,
     SkillPlanner,
@@ -37,7 +38,13 @@ logger = logging.getLogger(__name__)
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 DASHSCOPE_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-SUPPORTED_PROVIDERS = ("openai", "deepseek", "dashscope", "minicpm")
+SUPPORTED_PROVIDERS = (
+    "openai",
+    "deepseek",
+    "dashscope",
+    "minicpm",
+    "balance_qwen",
+)
 
 
 class LLMRegistry:
@@ -71,6 +78,7 @@ class LLMRegistry:
             client_resolver=self.get_client_for_profile
         )
         self.vision_fusion = VisionFusionTask(client_resolver=self.get_client_for_profile)
+        self.bottle_location = BottleLocationTask(client_resolver=self.get_client_for_profile)
 
     @classmethod
     def from_config(cls, config) -> "LLMRegistry":
@@ -102,6 +110,20 @@ class LLMRegistry:
     def _create_provider(cls, config, provider: str) -> BaseLLMClient:
         provider = cls._normalize_provider(provider)
         timeout_s = float(getattr(config, "LLM_REQUEST_TIMEOUT_S", 60.0))
+
+        if provider == "balance_qwen":
+            # Keep bottle perception on the same endpoint/model as balance OCR.
+            from ..vision.balance_reader_simple import get_provider_config
+
+            balance_config = get_provider_config("qwen")
+            return OpenAICompatibleClient(
+                provider_name="balance_qwen",
+                api_key=balance_config["api_key"],
+                model=balance_config["model"],
+                base_url=balance_config["base_url"],
+                default_model="qwen3.6-flash",
+                vision_capable=True,
+            )
 
         if provider == "minicpm":
             return MiniCPMRealtimeClient(
