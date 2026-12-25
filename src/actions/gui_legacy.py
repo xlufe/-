@@ -21,9 +21,10 @@ from ..devices.adp import ADP
 from ultralytics import YOLO, SAM
 from ..core.config_loader import Config
 
-# 初始化模型
-yolo_model = YOLO("/home/maic/rm1/runs/train/bottle/weights/best.pt")
-sam_model = SAM("/home/maic/rm1/RM_API2-main/RM_API2-main/Demo/vertical_grab/code/robot_arm/sam2.1_l.pt")
+# 初始化模型（路径由 config.env / 环境变量配置）
+_legacy_config = Config.get_instance()
+yolo_model = YOLO(_legacy_config.YOLO_MODEL_PATH)
+sam_model = SAM(_legacy_config.SAM_MODEL_PATH)
 
 # 声明全局变量
 baseCtl = BSCTL()

@@ -966,8 +966,10 @@ if __name__ == "__main__":
             
         # 执行轨迹
         print("\n开始执行轨迹...")
+        _project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        _trajectory_dir = os.getenv("TRAJECTORY_DIR", os.path.join(_project_root, "src", "actions", "Path", "robot1"))
         robot2 = controller.init_robot2()
-        success = controller.execute_trajectory(robot2, "/home/maic/rm1/RM_API2-main/RM_API2-main/Demo/vertical_grab/code/Path/trajectory_1.txt")
+        success = controller.execute_trajectory(robot2, os.path.join(_trajectory_dir, "trajectory_1.txt"))
         if success:
             print("轨迹执行成功")
             print("\n开始执行快换手任务...")
@@ -980,11 +982,11 @@ if __name__ == "__main__":
             print("轨迹执行失败")
 
         # 初始化移液枪
-        adp = ADP(port='COM4')
+        adp = ADP(port=os.getenv('ADP_SERIAL_PORT', 'COM4'))
         adp.initialize()
         time.sleep(1)
 
-        success = controller.execute_trajectory(robot2, "/home/maic/rm1/RM_API2-main/RM_API2-main/Demo/vertical_grab/code/Path/trajectory_2.txt")
+        success = controller.execute_trajectory(robot2, os.path.join(_trajectory_dir, "trajectory_2.txt"))
         if success:
             print("轨迹执行成功")
             ret, current_state = robot2.rm_get_current_arm_state()
@@ -1006,7 +1008,7 @@ if __name__ == "__main__":
             current_pos[2] += 0.12
             robot2.rm_movel(current_pos, v=MOVE_CONFIG["velocity"], r=0, connect=0, block=1)
 
-            success = controller.execute_trajectory(robot2, "/home/maic/rm1/RM_API2-main/RM_API2-main/Demo/vertical_grab/code/Path/trajectory_3.txt")
+            success = controller.execute_trajectory(robot2, os.path.join(_trajectory_dir, "trajectory_3.txt"))
             if success:
                 print("轨迹执行成功")
                 adp.dispense(800)
@@ -1014,7 +1016,7 @@ if __name__ == "__main__":
             else:
                 print("轨迹执行失败")
 
-            success = controller.execute_trajectory(robot2, "/home/maic/rm1/RM_API2-main/RM_API2-main/Demo/vertical_grab/code/Path/trajectory_4.txt")
+            success = controller.execute_trajectory(robot2, os.path.join(_trajectory_dir, "trajectory_4.txt"))
             if success:
                 success = controller.execute_robot_task_lock(robot2)
             else:

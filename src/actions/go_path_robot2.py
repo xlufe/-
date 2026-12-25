@@ -8,7 +8,10 @@ _THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if len(sys.argv) > 1:
     file_path = sys.argv[1]
 else:
-    file_path = "/home/maic/10-robotgui/src/vertical_grab/code/robot_arm/Path/trajectory_robot2_006.txt"  # ????
+    file_path = os.path.join(
+        os.getenv("TRAJECTORY_DIR", os.path.join(_THIS_DIR, "Path", "robot2")),
+        "trajectory_robot2_006.txt",
+    )
 
 class RobotArmController:
     def __init__(self, ip, port, level=3, mode=2):

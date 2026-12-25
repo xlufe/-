@@ -7,15 +7,16 @@ import sys
 import os
 
 # 将项目根目录添加到系统路径
-project_root = '/home/maic/robot_llm_fork'
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, project_root)
 
 # 然后使用相对的模块路径进行导入
+from src.core.config_loader import Config
 from src.devices.adp import ADP
 #from .src.devices.adp import ADP
 
-
-ADP_PORT = '/dev/ttyUSB0'
+Config.load()
+ADP_PORT = os.getenv('ADP_SERIAL_PORT', '/dev/ttyUSB0')
 ABSORB_VOLUME = 500 # 吸液体积（微升）
 
 

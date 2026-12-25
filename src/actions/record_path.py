@@ -22,7 +22,9 @@ def get_sequential_filepath(base_path, prefix="trajectory", ext="txt"):
     next_number = max(numbers, default=0) + 1
     return os.path.join(base_path, f"{prefix}_{next_number:03d}.{ext}")
 
-file_path = get_sequential_filepath("/home/maic/10-robotgui/src/vertical_grab/code/robot_arm/Path")
+file_path = get_sequential_filepath(
+    os.getenv("TRAJECTORY_DIR", os.path.join(_THIS_DIR, "Path", "robot1"))
+)
 print("生成的轨迹文件路径:", file_path)
 
 class RobotArmController:

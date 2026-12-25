@@ -11,12 +11,12 @@ RealSense 连接测试脚本 - 对标 GUI_0.py 的 pipeline 初始化逻辑
   - 如果此脚本也超时           -> 硬件/驱动/USB 带宽问题
 """
 
+import os
 import time
 import pyrealsense2 as rs
 
-# 在此填写目标相机的 SN（从 Step 1 列表中确认）
-# 例如：TARGET_SN = "153122077516"
-TARGET_SN = "153122077516"  # None 表示 auto-select
+# 目标相机 SN：优先读取 REALSENSE_DEVICE_SN（config.env），为空则自动选择
+TARGET_SN = os.getenv("REALSENSE_DEVICE_SN", "").split(",")[0].strip() or None
 
 
 def main():

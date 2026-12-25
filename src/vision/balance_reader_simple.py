@@ -10,16 +10,15 @@ import re
 import time
 import urllib.request
 
-DEFAULT_PROVIDER = os.getenv("BALANCE_READER_PROVIDER", "qwen").strip().lower()
-
+DEFAULT_PROVIDER = os.getenv("BALANCE_READER_PROVIDER", "doubao").strip().lower()
 PROVIDERS = {
     "doubao": {
         "api_key": os.getenv(
             "VVEAI_API_KEY",
-            "sk-NZx2AwzcJlwOnq9p307c548dF43a43Dd9bAf16F38f8cD026",
+            "sk-xGaKDGeZMhr2DGaLC0B897FeAd9041Ff9a90070672C0A4E9",
         ),
         "base_url": os.getenv("VVEAI_BASE_URL", "https://api.vveai.com/v1"),
-        "model": os.getenv("VVEAI_MODEL", "doubao-seed-1-8-251228"),
+        "model": os.getenv("VVEAI_MODEL", "doubao-seed-2-1-lite-260915"),
     },
     "qwen": {
         "api_key": os.getenv(
